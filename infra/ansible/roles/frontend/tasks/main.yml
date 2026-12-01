@@ -1,0 +1,32 @@
+---
+- name: Pull frontend image
+  community.docker.docker_image:
+    name: "{{ frontend_repository }}:{{ loop_image_tag }}"
+    source: pull
+    force_source: true
+
+- name: Run frontend container
+  community.docker.docker_container:
+    name: loop-frontend
+    image: "{{ frontend_repository }}:{{ loop_image_tag }}"
+    state: started
+    restart_policy: always
+    recreate: true
+    memory: "512m"
+    published_ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+
+- name: Wait for frontend health
+  ansible.builtin.uri:
+    url: http://127.0.0.1:3000/
+    status_code: 200
+  register: frontend_health
+  retries: 20
+  delay: 3
+  until: frontend_health.status == 200

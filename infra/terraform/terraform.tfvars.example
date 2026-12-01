@@ -1,0 +1,16 @@
+# The only values you provide.
+aws_region     = "ap-south-1"
+aws_access_key = "YOUR_AWS_ACCESS_KEY"
+aws_secret_key = "YOUR_AWS_SECRET_KEY"
+
+instance_type = "t3.small"
+
+cloudinary_cloud_name = "YOUR_CLOUDINARY_CLOUD_NAME"
+cloudinary_api_key    = "YOUR_CLOUDINARY_API_KEY"
+cloudinary_api_secret = "YOUR_CLOUDINARY_API_SECRET"
+
+dockerhub_username = "YOUR_DOCKERHUB_USERNAME"
+dockerhub_token    = "YOUR_DOCKERHUB_ACCESS_TOKEN"
+
+# For temporary AWS credentials only:
+# aws_session_token = "YOUR_SESSION_TOKEN"

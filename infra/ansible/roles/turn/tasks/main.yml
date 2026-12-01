@@ -1,0 +1,57 @@
+---
+- name: Verify relay addresses are present in the generated inventory
+  ansible.builtin.assert:
+    that:
+      - public_ip is defined
+      - private_ip is defined
+    fail_msg: Run scripts/deploy.ps1 to regenerate the inventory with the realtime public IP.
+
+- name: Read the relay secret from Parameter Store
+  ansible.builtin.command:
+    argv:
+      - aws
+      - ssm
+      - get-parameter
+      - --name
+      - "{{ loop_parameter_prefix }}/turn-secret"
+      - --with-decryption
+      - --query
+      - Parameter.Value
+      - --output
+      - text
+      - --region
+      - "{{ aws_region }}"
+  register: turn_secret
+  changed_when: false
+  no_log: true
+
+- name: Write protected relay configuration
+  ansible.builtin.template:
+    src: turnserver.conf.j2
+    dest: /etc/loop/turnserver.conf
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Run the authenticated relay
+  community.docker.docker_container:
+    name: loop-turn
+    image: coturn/coturn:4.18.0-alpine
+    state: started
+    restart_policy: always
+    recreate: true
+    user: "0:0"
+    network_mode: host
+    memory: "128m"
+    volumes:
+      - /etc/loop/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    tmpfs:
+      - /var/lib/coturn
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+
+- name: Wait for the relay listener
+  ansible.builtin.wait_for:
+    host: "{{ private_ip }}"
+    port: 3478
+    timeout: 30

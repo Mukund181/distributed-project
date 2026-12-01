@@ -1,0 +1,74 @@
+---
+- name: Read Loop secrets from Parameter Store
+  ansible.builtin.command:
+    argv:
+      - aws
+      - ssm
+      - get-parameter
+      - --name
+      - "{{ loop_parameter_prefix }}/{{ item }}"
+      - --with-decryption
+      - --query
+      - Parameter.Value
+      - --output
+      - text
+      - --region
+      - "{{ aws_region }}"
+  loop:
+    - jwt-secret
+    - internal-service-key
+    - turn-secret
+    - cloudinary-cloud
+    - cloudinary-key
+    - cloudinary-secret
+  register: secret_values
+  changed_when: false
+  no_log: true
+
+- name: Assemble secret dictionary
+  ansible.builtin.set_fact:
+    loop_secrets: "{{ loop_secrets | default({}) | combine({item.item: item.stdout}) }}"
+  loop: "{{ secret_values.results }}"
+  no_log: true
+
+- name: Write protected service environment
+  ansible.builtin.template:
+    src: service.env.j2
+    dest: "/etc/loop/{{ service_name }}.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Pull service image
+  community.docker.docker_image:
+    name: "{{ service_repository }}:{{ loop_image_tag }}"
+    source: pull
+    force_source: true
+
+- name: Run service container
+  community.docker.docker_container:
+    name: "loop-{{ service_name }}"
+    image: "{{ service_repository }}:{{ loop_image_tag }}"
+    state: started
+    restart_policy: always
+    recreate: true
+    env_file: "/etc/loop/{{ service_name }}.env"
+    memory: "384m"
+    published_ports:
+      - "{{ service_port }}:{{ service_port }}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:{{ service_port }}/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+- name: Wait for service health
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ service_port }}/health"
+    status_code: 200
+  register: health
+  retries: 20
+  delay: 3
+  until: health.status == 200

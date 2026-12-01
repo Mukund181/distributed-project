@@ -1,0 +1,5 @@
+aws_region: ap-south-1
+loop_environment: prod
+loop_parameter_prefix: /loop/prod
+loop_image_tag: latest
+frontend_origin: http://localhost:3000

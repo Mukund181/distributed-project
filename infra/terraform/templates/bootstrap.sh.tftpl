@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+apt-get update -y
+DEBIAN_FRONTEND=noninteractive apt-get install -y python3
+if ! systemctl is-active --quiet snap.amazon-ssm-agent.amazon-ssm-agent.service; then
+  snap install amazon-ssm-agent --classic || true
+fi
+systemctl enable --now snap.amazon-ssm-agent.amazon-ssm-agent.service || true
+echo "${service}" >/etc/loop-service

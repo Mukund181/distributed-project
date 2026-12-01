@@ -1,0 +1,101 @@
+name: loop
+
+x-service-environment: &service-environment
+  JWT_SECRET: ${JWT_SECRET:-local-only-change-me-change-in-production}
+  INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:-local-internal-key-change-in-production}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+  REQUIRE_AUTH: ${REQUIRE_AUTH:-false}
+  CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+  CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+  CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
+
+services:
+  mongodb:
+    image: mongo:8.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  mongo-init:
+    image: mongo:8.0
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    restart: "no"
+    entrypoint:
+      - bash
+      - -c
+      - |
+        mongosh --host mongodb:27017 --quiet --eval '
+          try { rs.status() }
+          catch (error) { rs.initiate({_id:"rs0",members:[{_id:0,host:"mongodb:27017"}]}) }
+        '
+
+  identity-wallet-service:
+    build: ./services/identity-wallet-service
+    restart: unless-stopped
+    environment:
+      <<: *service-environment
+      PORT: 4001
+      MONGODB_URI: mongodb://mongodb:27017/loop?replicaSet=rs0
+      REALTIME_INTERNAL_URL: http://realtime-service:4003
+    ports: ["4001:4001"]
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+
+  media-service:
+    build: ./services/media-service
+    restart: unless-stopped
+    environment:
+      <<: *service-environment
+      PORT: 4002
+      MONGODB_URI: mongodb://mongodb:27017/loop?replicaSet=rs0
+      REALTIME_INTERNAL_URL: http://realtime-service:4003
+      PUBLIC_REALTIME_URL: http://localhost:4003
+      TURN_URLS: ${TURN_URLS:-}
+      TURN_SECRET: ${TURN_SECRET:-}
+    ports: ["4002:4002"]
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+
+  realtime-service:
+    build: ./services/realtime-service
+    restart: unless-stopped
+    environment:
+      <<: *service-environment
+      PORT: 4003
+      MONGODB_URI: mongodb://mongodb:27017/loop?replicaSet=rs0
+      WALLET_RPC_URL: http://identity-wallet-service:4001/rpc
+      NODE_ID: realtime-local-1
+    ports: ["4003:4003"]
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+      identity-wallet-service:
+        condition: service_started
+
+  frontend:
+    build: .
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_IDENTITY_API_URL: http://localhost:4001
+      NEXT_PUBLIC_MEDIA_API_URL: http://localhost:4002
+      NEXT_PUBLIC_REALTIME_URL: http://localhost:4003
+    ports: ["3000:3000"]
+    depends_on:
+      - identity-wallet-service
+      - media-service
+      - realtime-service
+
+volumes:
+  mongo-data:

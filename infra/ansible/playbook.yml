@@ -1,0 +1,124 @@
+---
+- name: Prepare all Loop EC2 nodes
+  hosts: all
+  become: true
+  gather_facts: false
+  pre_tasks:
+    - name: Wait for Systems Manager and cloud-init startup
+      ansible.builtin.wait_for_connection:
+        timeout: 600
+    - name: Gather facts after the connection is ready
+      ansible.builtin.setup:
+  roles:
+    - common
+
+- name: Manage MongoDB replica-set members
+  hosts: mongodb
+  become: true
+  tasks:
+    - name: Include mongodb role if local database requested
+      ansible.builtin.include_role:
+        name: mongodb
+      when: deploy_local_mongodb | default(true) | bool
+
+    - name: Stop and remove local loop-mongodb container to free RAM
+      community.docker.docker_container:
+        name: loop-mongodb
+        state: absent
+        force_kill: true
+      when: not (deploy_local_mongodb | default(true) | bool)
+      ignore_errors: true
+
+- name: Configure the MongoDB replica set
+  hosts: identity_wallet
+  become: true
+  tasks:
+    - name: Initialize or update replica-set membership
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - loop-mongodb
+          - mongosh
+          - --quiet
+          - --eval
+          - |
+            const desiredMembers = {{ mongodb_members | to_json }}.map((member) => ({ _id: member.id, host: member.host }));
+            try {
+              const current = rs.conf();
+              const same = JSON.stringify(current.members.map((member) => ({ _id: member._id, host: member.host }))) === JSON.stringify(desiredMembers);
+              if (!same) {
+                current.members = desiredMembers;
+                current.version += 1;
+                rs.reconfig(current, { force: true });
+                print('configured');
+              } else {
+                print('unchanged');
+              }
+            } catch (error) {
+              rs.initiate({ _id: 'rs0', members: desiredMembers });
+              print('configured');
+            }
+      register: replica_configuration
+      changed_when: "'configured' in replica_configuration.stdout"
+      when: deploy_local_mongodb | default(true) | bool
+
+    - name: Wait for replica set to become available
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - loop-mongodb
+          - mongosh
+          - --quiet
+          - --eval
+          - "const state = db.hello(); quit(state.isWritablePrimary || state.secondary ? 0 : 1)"
+      register: replica_health
+      retries: 30
+      delay: 5
+      until: replica_health.rc == 0
+      when: deploy_local_mongodb | default(true) | bool
+
+- name: Deploy WebRTC relay on the realtime node
+  hosts: realtime
+  become: true
+  roles:
+    - turn
+
+- name: Deploy identity and wallet service
+  hosts: identity_wallet
+  become: true
+  vars:
+    service_name: identity-wallet
+    service_port: 4001
+    service_repository: "{{ image_repositories['identity-wallet'] }}"
+  roles:
+    - service
+
+- name: Deploy media service
+  hosts: media
+  become: true
+  vars:
+    service_name: media
+    service_port: 4002
+    service_repository: "{{ image_repositories['media'] }}"
+  roles:
+    - service
+
+- name: Deploy Loop frontend on the media node
+  hosts: media
+  become: true
+  vars:
+    frontend_repository: "{{ image_repositories['frontend'] }}"
+  roles:
+    - frontend
+
+- name: Deploy realtime service
+  hosts: realtime
+  become: true
+  vars:
+    service_name: realtime
+    service_port: 4003
+    service_repository: "{{ image_repositories['realtime'] }}"
+  roles:
+    - service

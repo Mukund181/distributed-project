@@ -1,0 +1,32 @@
+# Local test-only relay. Loopback peers are needed for both browser endpoints
+# on the same development machine; production explicitly denies these peers.
+services:
+  media-service:
+    environment:
+      TURN_URLS: turn:127.0.0.1:3478?transport=udp,turn:127.0.0.1:3478?transport=tcp
+      TURN_SECRET: loop-local-relay-test-secret-not-for-production
+  turn:
+    image: coturn/coturn:4.18.0-alpine
+    ports:
+      - "127.0.0.1:3478:3478/tcp"
+      - "127.0.0.1:3478:3478/udp"
+      - "127.0.0.1:49160-49200:49160-49200/udp"
+    tmpfs:
+      - /var/lib/coturn
+    command:
+      - -n
+      - --log-file=stdout
+      - --verbose
+      - --listening-port=3478
+      - --relay-ip=127.0.0.1
+      - --external-ip=127.0.0.1
+      - --min-port=49160
+      - --max-port=49200
+      - --realm=loop
+      - --fingerprint
+      - --use-auth-secret
+      - --static-auth-secret=loop-local-relay-test-secret-not-for-production
+      - --allow-loopback-peers
+      - --no-tls
+      - --no-multicast-peers
+      - --no-tcp-relay

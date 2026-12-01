@@ -1,0 +1,75 @@
+---
+- name: Wait for cloud-init
+  ansible.builtin.command: cloud-init status --wait
+  changed_when: false
+  failed_when: false
+
+- name: Install Docker and utilities
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - python3-docker
+      - curl
+    state: present
+    update_cache: true
+
+- name: Check if AWS CLI is installed
+  ansible.builtin.command: which aws
+  register: aws_check
+  failed_when: false
+  changed_when: false
+
+- name: Install AWS CLI via snap
+  ansible.builtin.command: snap install aws-cli --classic
+  when: aws_check.rc != 0
+
+- name: Ensure aws symlink exists in /usr/local/bin
+  ansible.builtin.file:
+    src: /snap/bin/aws
+    dest: /usr/local/bin/aws
+    state: link
+  when: aws_check.rc != 0
+
+- name: Enable Docker
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Check whether the swap file already exists
+  ansible.builtin.stat:
+    path: /swapfile
+  register: loop_swapfile
+
+- name: Allocate swap space for small EC2 instance types
+  ansible.builtin.command: fallocate -l 2G /swapfile
+  when: not loop_swapfile.stat.exists
+
+- name: Protect the swap file
+  ansible.builtin.file:
+    path: /swapfile
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Format new swap space
+  ansible.builtin.command: mkswap /swapfile
+  when: not loop_swapfile.stat.exists
+
+- name: Enable swap
+  ansible.builtin.command: swapon /swapfile
+  when: ansible_swaptotal_mb < 1024
+
+- name: Keep swap enabled after reboot
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    line: /swapfile none swap sw 0 0
+    state: present
+
+- name: Create service configuration directory
+  ansible.builtin.file:
+    path: /etc/loop
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"

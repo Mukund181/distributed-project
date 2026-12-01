@@ -1,0 +1,56 @@
+---
+- name: Stop and remove any existing MongoDB container
+  community.docker.docker_container:
+    name: loop-mongodb
+    state: absent
+    force_kill: true
+
+- name: Remove potentially corrupted MongoDB data volume
+  community.docker.docker_volume:
+    name: loop-mongo-data
+    state: absent
+
+- name: Run MongoDB replica-set member
+  community.docker.docker_container:
+    name: loop-mongodb
+    image: mongo:7.0
+    state: started
+    restart_policy: always
+    recreate: true
+    network_mode: host
+    command:
+      - mongod
+      - --replSet
+      - rs0
+      # This private VPC replica set is discovered by EC2 IP, not public DNS.
+      - --setParameter
+      - disableSplitHorizonIPCheck=true
+      - --bind_ip_all
+      - --port
+      - "27017"
+      - --wiredTigerCacheSizeGB
+      - "0.25"
+    volumes:
+      - loop-mongo-data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+- name: Wait for local MongoDB member
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - loop-mongodb
+      - mongosh
+      - --quiet
+      - --eval
+      - "db.adminCommand({ ping: 1 })"
+  register: mongo_ping
+  retries: 36
+  delay: 5
+  until: mongo_ping.rc == 0
+  failed_when: mongo_ping.rc != 0
